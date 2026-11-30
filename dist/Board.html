@@ -528,7 +528,7 @@ nib-pad { position: absolute; inset: 0; --nib-ink: var(--ink); --nib-box: var(--
   </div>
 </div>
 
-<script>/*! Nib 1.8.0 — handwritten maths to LaTeX in the browser. One file, no dependencies, works offline.
+<script>/*! Nib 1.8.1 — handwritten maths to LaTeX in the browser. One file, no dependencies, works offline.
  *  <nib-pad> element · Nib.attach(el) · Nib.recognize(strokes) · Nib.neaten / Nib.typeset / Nib.solve (answers and equations) — see README.md / docs/HANDOFF.md
  *  Symbol models trained on CROHME (research data).
  *  Typeset view: the KaTeX_Main, KaTeX_Math and KaTeX_Size1 fonts, embedded unchanged.
@@ -6371,7 +6371,7 @@ function pdfMake(pages, meta) {
   if (title) info += ' /Title ' + pdfText(title);
   if (M.author) info += ' /Author ' + pdfText(M.author);
   if (M.subject) info += ' /Subject ' + pdfText(M.subject);
-  obj(3, info + ' /Creator (Nib Board) /Producer (Nib 1.8.0) /CreationDate (' + pdfDate(date) + ') >>');
+  obj(3, info + ' /Creator (Nib Board) /Producer (Nib 1.8.1) /CreationDate (' + pdfDate(date) + ') >>');
 
   for (let i = 0; i < pages.length; i++) {
     const P = pages[i] || {}, n = 4 + 3 * i, jpeg = pdfBytes(P.jpeg), sof = jpeg && pdfJpegSize(jpeg);
@@ -7603,10 +7603,19 @@ const POOL_MIN_STROKES = 60;
 // dropped it (within 2.5 line heights). Pieces of one line left apart by the spaces in it: a piece whose reading ends in + − · × ÷ < > ≤ ≥ ≠ ±
 // (not =: "7 − 1 =" is whole, and the problem beside it is another) is joined to the piece to its right on the same
 // row; a piece whose reading begins with an operator (= included) is joined to the piece to its left. Within 2.5
-// writing heights across, sharing half the smaller height. Returns the new groups (in the order of the pieces) or
-// null when there is nothing to join.
+// writing heights across, sharing half the smaller height. And a line that ends in "=" with a value written just
+// after it (within one writing height: where its answer would begin) is one line with that value — "−5² =  −25" is
+// a statement, not a question with writing beside it (1.8.1; 29 Nov 2026, Croix's board: the gap after his "=" left
+// the −25 a piece of its own, and Nib wrote its own answer over it). A value: one line with no relation in it that
+// neither begins nor ends with a sign (a leading − is a negative number) — "7 − 1 =" beside it is another problem,
+// and "7 −" one being written. One height and no more: the next problem begun after an answer already on the board
+// starts further off than that, and is not this line's other side (what lies over an answer's place from further
+// off takes the answer away without being joined: Pad._coverAnswers). Returns the new groups (in the order of the
+// pieces) or null when there is nothing to join.
 const ASKS = /^\s*[a-zA-Z]\s*(?:=|<|>|\\(?:le|ge|ne|leq|geq|neq)(?![a-zA-Z]))\s*$/;
 const OP_END = /(?:\\(?:cdot|times|div|le|ge|ne|pm|leq|geq|neq)|[+\-<>·×÷])\s*$/, OP_START = /^\s*(?:\\(?:cdot|times|div|le|ge|ne|pm|leq|geq|neq)(?![a-zA-Z])|[+<>=·×÷])/;
+const EQ_END = /=\s*$/, REL_ANY = /[=<>]|\\(?:le|ge|ne|leq|geq|neq|approx|sim)(?![a-zA-Z])/;
+const JOIN_VALUE = 1;        // how far after a trailing "=" a value still belongs to it, in writing heights
 // what joinOperands needs of a part: its box and how its reading begins and ends. Kept with the part (a board's read
 // asks again each round, for every part, and a part does not change once it is made: _partsSteps), and worked out
 // again should a caller have given the same object another reading or other strokes.
@@ -7618,6 +7627,9 @@ function joinDesc(p) {
   const last = lines.length ? lines[lines.length - 1].latex : '', first = lines.length ? lines[0].latex : '';
   d = { box: p.strokes.map(sbox).reduce(ubox), n: Math.max(lines.length, 1), ends: lines.length === 1 && OP_END.test(last), begins: lines.length === 1 && OP_START.test(first) && !/^\s*-/.test(first),
     asks: lines.length === 1 && ASKS.test(first), result: p.result, strokes: p.strokes, count: p.strokes.length };
+  // (1.8.1) a line that ends in "=", and a value: what may stand after one
+  d.eq = lines.length === 1 && EQ_END.test(last);
+  d.value = lines.length === 1 && /\S/.test(first) && !REL_ANY.test(first) && !OP_END.test(first) && !OP_START.test(first);
   if (p && typeof p === 'object') JOIN_DESC.set(p, d);
   return d;
 }
@@ -7656,7 +7668,7 @@ function joinOperands(parts) {
     }
     if (best < 0) continue;
     const B = P[best], H = Math.max(h(A.box), h(B.box));
-    if (gap > 2.5 * H || !(A.ends || B.begins)) continue;
+    if (gap > 2.5 * H || !(A.ends || B.begins || (A.eq && B.value && gap <= JOIN_VALUE * H))) continue;
     const merged = parts[i].idx.concat(parts[best].idx).sort((a, b) => a - b);
     return parts.map((p, q) => (q === i ? merged : q === best ? null : p.idx)).filter(Boolean);
   }
@@ -7758,6 +7770,26 @@ function padBlurOK() {
 }
 function padSnap(p, spacing) { return spacing > 0 && typeof shapeSnap === 'function' ? shapeSnap(p, spacing) : p; }
 const PAD_FONT = '"DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+// does a stroke pass through box b ([x0, y0, x1, y1])? A point of it inside, or a piece of it between two points
+// crossing the box (a line drawn through with a point at each end).
+function padCrosses(s, b) {
+  for (let i = 0; i < s.length; i++) {
+    const p = s[i];
+    if (p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]) return true;
+    if (!i) continue;
+    // the part of the segment q → p inside the box (Liang–Barsky)
+    const q = s[i - 1], dx = p[0] - q[0], dy = p[1] - q[1];
+    let t0 = 0, t1 = 1, out = false;
+    for (const [d, lo, hi] of [[dx, b[0] - q[0], b[2] - q[0]], [dy, b[1] - q[1], b[3] - q[1]]]) {
+      if (d === 0) { if (lo > 0 || hi < 0) { out = true; break; } continue; }
+      const a = lo / d, c = hi / d;
+      t0 = Math.max(t0, Math.min(a, c)); t1 = Math.min(t1, Math.max(a, c));
+      if (t0 > t1) { out = true; break; }
+    }
+    if (!out) return true;
+  }
+  return false;
+}
 // is world point p inside polygon poly ([[x, y], ...])?
 function padInPoly(p, poly) {
   let inside = false;
@@ -8555,7 +8587,7 @@ class Pad {
   _chips(items) {
     const by = new Map();
     for (const it of items) {
-      if (!it.answer || !it.hidden || !it.group) continue;
+      if (!it.answer || !it.hidden || !it.group || it.covered) continue;
       const c = by.get(it.revealKey);
       if (c) c.box = ubox(c.box, it.box || it.group);
       else by.set(it.revealKey, { key: it.revealKey, item: it, box: (it.box || it.group).slice() });
@@ -8779,9 +8811,10 @@ class Pad {
     if (this._darkP !== undefined && this._darkP !== this._themeDark) return PAD_COLORS['@gold'][this._darkP ? 1 : 0];
     return cs.getPropertyValue('--nib-answer').trim() || '#b08a1e';
   }
-  // an answer is hidden while its "=" is gone, or while new writing (not read yet) reaches into it
+  // an answer is hidden while its "=" is gone, while other writing lies where it goes (_coverAnswers), or while new
+  // writing (not read yet) reaches into it
   _answerShown(it, live, fresh) {
-    if (!it.eqFrom.every(s => live.has(s))) return false;
+    if (it.covered || !it.eqFrom.every(s => live.has(s))) return false;
     if (!fresh.length) return true;
     const b = it.group, m = 0.25 * (b[3] - b[1]) + 6;
     return !fresh.some(f => f[0] < b[2] + m && f[2] > b[0] - m && f[1] < b[3] + m && f[3] > b[1] - m);
@@ -9092,7 +9125,7 @@ class Pad {
             it.id = 'ans:' + it.eqFrom.map(s => this._sid(s)).join(',') + ':' + it.key;
             const g = it.eqFrom.map(s => this._sid(s)).join(','), b = groups.get(g);
             groups.set(g, b ? [Math.min(b[0], it.box[0]), Math.min(b[1], it.box[1]), Math.max(b[2], it.box[2]), Math.max(b[3], it.box[3])] : it.box.slice());
-            it.groupKey = g; items.push(it);
+            it.groupKey = g; it.own = part.strokes; items.push(it);
           } else {
             it.from = it.src.map(i => part.strokes[i]).filter(Boolean);
             if (!it.from.length) continue;
@@ -9103,6 +9136,7 @@ class Pad {
         for (const it of items) if (it.answer && groups.has(it.groupKey)) it.group = groups.get(it.groupKey);
       }
       this._fitAnswers(items);
+      this._coverAnswers(items, at);
       if (this._looks.size > 400) for (const key of [...this._looks.keys()]) if (!used.has(key)) this._looks.delete(key);
       plan = { style, items, chips: this._chips(items) };
       clearTimeout(this.settleTimer);
@@ -9164,6 +9198,30 @@ class Pad {
         it.group = [X(b[0]), Y(b[1]), X(b[2]), Y(b[3])];
       }
     }
+  }
+  // An answer is never written over writing (1.8.1; 29 Nov 2026, Croix's board: "−5² = −25" with a gap after the "=",
+  // and Nib's own answer out of focus on top of his −25). Where another piece of writing lies in the place an answer
+  // goes, the writer has written there, and the answer is left out: not drawn, no tap target. Another piece: the
+  // strokes of the answer's own piece are its problem (a line under it may reach up; the read has already said
+  // nothing follows its "="). In the place: a stroke that passes through the answer's box drawn in by a fifth of its
+  // height (a quarter of its width for a narrow one), so writing that only comes near does not count. The solver's
+  // answer stays in `answers`; rub the writing out and the answer is back with the next read.
+  _coverAnswers(items, at) {
+    const first = new Map();
+    for (const it of items) if (it.answer && it.group && !first.has(it.groupKey)) first.set(it.groupKey, it);
+    if (!first.size || !at || !at.length) return;
+    const boxes = at.map(sbox), covered = new Set();
+    for (const [key, it] of first) {
+      const g = it.group, m = Math.max(0, Math.min(0.2 * (g[3] - g[1]), 0.25 * (g[2] - g[0])));
+      const b = [g[0] + m, g[1] + m, g[2] - m, g[3] - m], own = new Set(it.own || []);
+      if (!(b[2] >= b[0] && b[3] >= b[1])) continue;
+      for (let i = 0; i < at.length; i++) {
+        const q = boxes[i];
+        if (q[0] > b[2] || q[2] < b[0] || q[1] > b[3] || q[3] < b[1] || own.has(at[i])) continue;
+        if (padCrosses(at[i], b)) { covered.add(key); break; }
+      }
+    }
+    if (covered.size) for (const it of items) if (it.answer && covered.has(it.groupKey)) it.covered = true;
   }
   _sid(s) { let id = this.sid.get(s); if (!id) { id = this.nsid++; this.sid.set(s, id); } return id; }
   _boxes() {
@@ -10659,7 +10717,7 @@ if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' 
     set view(v) { this.setAttribute('view', ['tidy', 'hand', 'typeset'].includes(v) ? v : 'ink'); }
     // what the view shows: [{label, box, parts}] in the pad's coordinates (parts as drawn: ink paths, text, rules);
     // answers are marked answer, and hidden while they wait for a tap
-    get shown() { return this.pad && this.pad.plan ? this.pad.plan.items.map(it => Object.assign({ label: it.label, box: it.box.slice(), parts: it.parts }, it.answer ? { answer: true } : {}, it.hidden ? { hidden: true } : {})) : []; }
+    get shown() { return this.pad && this.pad.plan ? this.pad.plan.items.filter(it => !it.covered).map(it => Object.assign({ label: it.label, box: it.box.slice(), parts: it.parts }, it.answer ? { answer: true } : {}, it.hidden ? { hidden: true } : {})) : []; }
     // with solve on: [{line, latex, text, kind, exact, value}] for each line that ends with "=", and the LaTeX with them in
     get solve() { return this.pad ? !!this.pad.o.solve : this.hasAttribute('solve') && this.getAttribute('solve') !== 'false'; }
     set solve(v) { if (v) this.setAttribute('solve', ''); else this.removeAttribute('solve'); }
@@ -10742,7 +10800,7 @@ Recognizer.prototype.recognizeAsync = function (strokes, options) {
 };
 
 const Nib = {
-  version: '1.8.0',
+  version: '1.8.1',
   recognize(strokes, options) { return defaultRecognizer().recognize(strokes, options); },
   recognizeAsync(strokes, options) { return defaultRecognizer().recognizeAsync(strokes, options); },
   classify(strokes, options) { return defaultRecognizer().classify(strokes, options); },

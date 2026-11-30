@@ -1264,6 +1264,65 @@ function makeHandFile() {
     await bp.close();
   }
 
+  console.log('a real board: Croix\'s screenshot of 29 Nov ("Why does / −5² = −25"), its strokes written again');
+  {
+    // test/fixtures/board_2026-11-29.json: he wrote the −25 himself, a little way after the "=". The gap left it a piece
+    // of its own, "−5² =" was a question, and Nib wrote its answer, out of focus, on top of his −25. Since 1.8.1 a value
+    // just after an "=" is that line's other side, and no answer is ever written over other writing.
+    const F = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'board_2026-11-29.json'), 'utf8'));
+    const bp = await browser.newPage(); bp.on('pageerror', e => errors.push(String(e)));
+    await bp.setViewport({ width: F.width, height: F.height });
+    await bp.goto(url, { waitUntil: 'load' });
+    await bp.evaluate(() => localStorage.clear()); await bp.reload({ waitUntil: 'load' }); await wait(600);
+    if (await bp.$eval('#solve', e => e.getAttribute('aria-pressed')) !== 'true') await bp.click('#solve');
+    const bc = await bp.target().createCDPSession();
+    const pen = async (strokes, dx = 0) => {
+      for (const s of strokes) {
+        await bc.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s[0][0] + dx, y: s[0][1], button: 'left', clickCount: 1 });
+        for (let i = 1; i < s.length; i++) await bc.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s[i][0] + dx, y: s[i][1], button: 'left' });
+        await bc.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s[s.length - 1][0] + dx, y: s[s.length - 1][1], button: 'left', clickCount: 1 });
+      }
+      await wait(1500);
+      await bp.waitForFunction(() => { const p = document.getElementById('pad'); return p.pad && !p.pad.anim && !p.pad.busy && p.pad.result && p.pad.strokes.length === p.pad.resultStrokes.length; }, { timeout: 60000 }).catch(() => {});
+      await wait(600);
+    };
+    const state = () => bp.evaluate(() => {
+      const p = document.getElementById('pad'), P = p.pad, c = P.canvas, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let gold = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 120 && d[i] > 120 && d[i + 1] > 85 && d[i + 2] < 95 && d[i] - d[i + 2] > 70) gold++;
+      const items = P.plan ? P.plan.items.filter(i => i.answer) : [];
+      return { lines: P.result.lines.map(l => l.latex), answers: p.answers.map(a => a.latex), chips: P.plan ? P.plan.chips.map(ch => ch.box) : [], shown: p.shown.filter(s => s.answer).length,
+        covered: items.filter(i => i.covered).length, drawn: items.filter(i => !i.covered).length, gold };
+    });
+    await pen(F.strokes);
+    const a = await state();
+    ok(a.lines.length === 3 && /^-5\^\{2\}=-/.test(a.lines[2]), `his −5² = −25 is read as one line: ${a.lines.join(' | ')}`);
+    ok(a.answers.length === 0 && a.chips.length === 0 && a.shown === 0 && a.gold === 0, `and nothing is written over his −25: no answer, no tap target, no gold on the board (${JSON.stringify({ answers: a.answers, chips: a.chips.length, shown: a.shown, gold: a.gold })})`);
+    await bp.screenshot({ path: path.join(out, 'board-replayed-2026-11-29.png') });
+    // an answer never lies over other writing: the problem alone is answered; another problem begun where its answer
+    // goes (not a value: it is not joined) takes the answer away, and it is back when that writing is gone
+    await bp.click('#clear'); await wait(400);
+    const q = F.strokes.slice(9, 15), x1 = Math.max(...q.flat().map(p => p[0])), x0 = Math.min(...q.flat().map(p => p[0]));
+    await pen(q);
+    const b = await state();
+    ok(b.lines.length === 1 && b.lines[0] === '-5^{2}=' && b.answers[0] === '-25' && b.chips.length === 1 && b.covered === 0 && b.gold > 0, `−5² = alone is answered, out of focus until a tap: ${JSON.stringify({ lines: b.lines, answers: b.answers, chips: b.chips.length, gold: b.gold })}`);
+    await pen(q, x1 - x0 + 34);
+    const c = await state();
+    ok(c.lines.length === 2 && c.lines.every(l => l === '-5^{2}=') && c.answers.length === 2, `the same problem written again 34 px after its "=" is a problem of its own: ${c.lines.join(' | ')}`);
+    ok(c.covered > 0 && c.drawn > 0 && c.chips.length === 1 && c.chips[0][0] > x1 + (x1 - x0), `the first one's answer, which would lie over it, is left out; the second's waits after its own "=" (${JSON.stringify({ covered: c.covered, drawn: c.drawn, chips: c.chips.map(k => k.map(Math.round)) })})`);
+    const under = await bp.evaluate((xa, xb) => {
+      const P = document.getElementById('pad').pad, c = P.canvas, k = P.dpr || 1, a = P.toScreen([xa, 0])[0] * k, w = (P.toScreen([xb, 0])[0] - P.toScreen([xa, 0])[0]) * k;
+      const d = c.getContext('2d').getImageData(Math.round(a), 0, Math.max(1, Math.round(w)), c.height).data;
+      let gold = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 120 && d[i] > 120 && d[i + 1] > 85 && d[i + 2] < 95 && d[i] - d[i + 2] > 70) gold++;
+      return gold;
+    }, x1 + 4, x1 + 34 + (x1 - x0));
+    ok(under === 0, `no gold from the first "=" to the end of the second problem (${under} px)`);
+    for (let i = 0; i < q.length; i++) await bp.click('#undo');
+    await pen([]);
+    const d = await state();
+    ok(d.lines.length === 1 && d.covered === 0 && d.chips.length === 1 && d.gold > 0, `with that writing taken back the first answer waits again (${JSON.stringify({ lines: d.lines, covered: d.covered, chips: d.chips.length })})`);
+    await bp.close();
+  }
+
   console.log('a new network learns the corrections kept in the training log');
   {
     const mp = await browser.newPage(); mp.on('pageerror', e => errors.push(String(e)));

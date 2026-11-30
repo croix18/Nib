@@ -698,6 +698,25 @@ section('22. the second training file (the drill, 7 Nov): verified prompts read 
   let gold = 0;
   for (const [i, r] of T3.records.entries()) if (r.verified && !r.fixed.length && r.latex === r.expect) { gold++; ok(rd3(i) === r.expect, `#${i} (prompt ${r.item}): ${r.expect}  (read ${rd3(i)})`); }
   ok(gold >= 25, `${gold} gold records in the third file`);
+  // (1.8.1) a value written just after a trailing "=" is that line's other side, however wide the gap after the "=":
+  // his board of 29 Nov ("Why does / −5² = −25": the −25 was left a piece of its own, and Nib answered −5² = over it)
+  const F29 = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures', 'board_2026-11-29.json'), 'utf8'));
+  const g29 = I.clustersOf(F29.strokes), p29 = pieces(F29.strokes), line29 = p29.find(p => /^-5\^\{2\}=/.test(p.result.latex));
+  ok(g29.length === 4, `by nearness alone his −5² = −25 is two pieces, four with the words (${g29.length})`);
+  ok(p29.length === 3 && line29 && !/=$/.test(line29.result.latex) && !Nib.solve(line29.result, X).some(Boolean),
+    `joined after its "=" it is one line with nothing to answer: ${p29.map(p => p.result.latex).join(' | ')}`);
+  const seven = r1.slice(0, new Nib.Recognizer().recognize(r1, X).symbols[0].strokes.length), sx = Math.min(...seven.flat().map(p => p[0]));
+  const after = (st, gap) => all.concat(st.map(s => s.map(p => [p[0] - sx + 403 + gap, p[1] + 10])));
+  ok(I.clustersOf(after(seven, 0.8 * h)).length === 2, 'by nearness a 7 written 0.8 heights after 2 · 22 + 2 = is a piece of its own');
+  const v1 = pieces(after(seven, 0.8 * h));
+  ok(v1.length === 1 && /=7$/.test(v1[0].result.latex) && !Nib.solve(v1[0].result, X).some(Boolean), `and is its other side once joined: ${v1.map(p => p.result.latex).join(' | ')}`);
+  const v2 = pieces(after(seven, 1.3 * h));
+  ok(v2.length === 2 && v2[0].result.latex === '2\\cdot 22+2=' && Nib.solve(v2[0].result, X)[0].latex === '46', `1.3 heights after it (where the next problem begins after an answer) the 7 is on its own and the problem is still answered: ${v2.map(p => p.result.latex).join(' | ')}`);
+  const minus = r1.slice(0, new Nib.Recognizer().recognize(r1, X).symbols.slice(0, 2).reduce((n, s) => n + s.strokes.length, 0));
+  const v3 = pieces(after(minus, 0.8 * h));
+  ok(v3.length === 2 && v3[0].result.latex === '2\\cdot 22+2=', `"7 −" 0.8 heights after it is a problem being written, not a value: ${v3.map(p => p.result.latex).join(' | ')}`);
+  const v4 = pieces(after(r1, 0.8 * h));
+  ok(v4.length === 2 && v4.every(p => /=$/.test(p.result.latex)), `and 7 − 1 = there is another problem: ${v4.map(p => p.result.latex).join(' | ')}`);
 }
 
 console.log(`\n${passes} passed, ${fails} failed`);
