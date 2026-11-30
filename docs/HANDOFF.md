@@ -14,6 +14,10 @@ next release (a page gets every join; ink that is moved is read where it is — 
 page on every core: the classifying of a page that arrives all at once (a saved board opened again, a large paste)
 runs in worker threads started from the engine's own file, ahead of the read, which then runs as before and takes
 each answer where it would have called the classifier — the same reading, bit for bit — see The worker pool (1.8.0).
+1.8.1 is a fix: Nib wrote its own answer over the writer's (29 Nov 2026, Croix, on his tablet: "Why does / −5² = −25",
+his −25 a little way after the "=", and a gold blur on top of it). A value written just after a trailing "=" is now
+that line's other side, and no answer is ever written where other writing lies — see An answer over his writing
+(1.8.1).
 
 It reads ink, not photos. A photo of paper is a different (much harder) problem and is out of scope.
 
@@ -613,6 +617,51 @@ and 1,664 ms for the 120 (today, one worker, two); the build agrees.
   runs on the kernel.
 - **Memory on the panel** (open): up to four workers for the length of a big read and 30 s after. If the panel is short
   of memory the cap comes down; its Settings line says what it may use.
+
+## An answer over his writing (1.8.1)
+
+29 Nov 2026, the Board on Croix's tablet (light theme, Ink view, Solve and tap-to-reveal on): he wrote "Why does" and
+under it "−5² = −25", with a gap after the "=" a little wider than his other gaps. Over his −25 lay a gold blur: Nib's
+own answer, waiting for a tap. All he said was "Nib needs to be fixed", with the screenshot;
+`test/fixtures/board_2026-11-29.json` is that board, taken back out of the picture
+(`tools/strokes_from_screenshot.py --light`, new for a light board, with `--bottom` to leave out the zoom buttons).
+
+Why: `clustersOf` puts strokes together within 1.5 `refSize` across, and `refSize` is the median stroke — small on a
+board with words and short bars on it (about 17 px there; his gap was 27). So "−5² =" and "−25" were two pieces.
+`joinOperands` joined pieces across a gap only at a sign (+ − · × ÷ and the like), never after an "=": "7 − 1 =" with
+another problem beside it must stay two. The line "−5² =" therefore ended in "=", was answered (−25, rightly), and
+the answer was drawn where answers go — on his −25. An answer steps aside for writing not read yet (`_fresh`), but
+once the −25 had been read as its own piece nothing kept the answer off it.
+
+Two changes, either of which alone clears his board:
+
+- **A value after an "=" is the line's other side** (`joinOperands`). A piece whose one line ends in "=" (`eq`) is
+  joined to the nearest piece to its right on its row when that piece is a value (`value`: one line, no relation in
+  it, neither beginning nor ending with a sign; a leading − is a negative number) and begins within one writing
+  height (`JOIN_VALUE`; his was 0.6) — where the answer would begin. Read again as one line it does not end in "=",
+  so there is nothing to answer. What stays apart: "7 − 1 =" beside it (another problem), "7 −" (one being written),
+  a value further off than that. One height and no more on purpose: the next problem begun after an answer already
+  on the board starts about 1.2 heights after the "=" (the answer's space, a digit, a space), and at 1.5 its first
+  number was, for one read, the first problem's other side — the answer went and came back as he wrote.
+- **No answer is written over other writing** (`Pad._coverAnswers`, after `_fitAnswers`). An answer whose box (drawn
+  in by a fifth of its height, a quarter of its width when narrow) is crossed by a read stroke of another piece is
+  `covered`: not drawn, no tap target, not in `shown` (`_answerShown`, `_chips`), in a picture of the board too. The
+  solver's answer is still in `answers`. Strokes of the answer's own piece never count (a line under it may reach
+  up, and the read has already said nothing follows its "="); highlighters, shapes, text and pictures are not
+  writing and never count. It is worked out with the plan, so it follows every read: rub the writing out and the
+  answer is back. This is what covers the cases the join leaves: a problem written close beside another, a value
+  after the "x =" of a piece of two lines, a host's ink under the answers layer.
+
+Checked: `test/solve_check.js` §22 (his board piece by piece; a 7 at 0.8 and at 1.3 heights after 2 · 22 + 2 =; "7 −"
+and "7 − 1 =" there), `test/board_browser.js` ("a real board: Croix's screenshot of 29 Nov": no answer, no tap
+target, no gold pixel on his board; the covered answer and its return). Against the references
+(`tools/verify/README.md`, What they showed for 1.8.1): the 5,605 readings unmoved; eight of the ten sessions step
+for step, and `s4` and `s6` differing only where a value follows an "=" (in `s6` the old engine answered ⅙ = across
+the symbol being written after it), which is the change — those two have a new reference, `tools/verify/gold-1.8.1/`.
+
+Not done: the words. "Why does" is read as maths ("5hy", "d₀x5") like everything a pen writes; in the Ink view that
+shows nowhere, and in the tidy and typeset views a line of words is redrawn as those symbols. Telling words from
+maths is its own piece of work.
 
 ## Pipeline
 

@@ -3,7 +3,10 @@
 # is of a problem is a picture of it.
 #
 #   pip install scikit-image skan          (once)
-#   python3 tools/strokes_from_screenshot.py shot.png out.json [--css-width 1440]
+#   python3 tools/strokes_from_screenshot.py shot.png out.json [--css-width 1440] [--light] [--top N] [--bottom N]
+#
+# --light: a light board (navy ink on a light paper; the board of 29 Nov 2026) — the ink is then what is dark.
+# --bottom N: px of the screenshot to leave out at the bottom (the zoom buttons, a browser's own bar).
 #
 # The light ink is thinned to its centre line, cut where lines meet or cross, and joined again the straightest way
 # through each meeting (the two bars of a + become two strokes again, a 9 one stroke, loop and tail). Each stroke is
@@ -28,12 +31,15 @@ ap = argparse.ArgumentParser()
 ap.add_argument('src'); ap.add_argument('out')
 ap.add_argument('--css-width', type=float, default=0, help='width of the window in CSS px (the screenshot is scaled to it)')
 ap.add_argument('--top', type=int, default=0, help='px of the screenshot to leave out at the top (default: the toolbar, found by its border)')
+ap.add_argument('--bottom', type=int, default=0, help='px of the screenshot to leave out at the bottom')
+ap.add_argument('--light', action='store_true', help='a light board: the ink is the dark writing (default: a dark board, light ink)')
 a = ap.parse_args()
 
 im = np.asarray(Image.open(a.src).convert('RGB')).astype(int)
 H, W, _ = im.shape
 mx, mn = im.max(2), im.min(2)
-mask = (mn > 140) & (mx - mn < 70)                       # light, unsaturated: the ink (gold answers are saturated)
+if a.light: mask = mx < 135                              # dark: the ink (gold answers, the dots and the paper are light)
+else: mask = (mn > 140) & (mx - mn < 70)                 # light, unsaturated: the ink (gold answers are saturated)
 top = a.top
 if not top:
     # the toolbar ends at a lighter border line, even all the way across (rows with writing in them are not even)
@@ -42,6 +48,7 @@ if not top:
     for y in range(20, min(H // 4, 400)):
         if spread[y] < 8 and rows[y] > rows[y - 3] + 6 and rows[y] > rows[y + 3] + 6: top = y + 3; break
 mask[:top] = False
+if a.bottom > 0: mask[H - a.bottom:] = False
 mask = ndi.binary_closing(mask, structure=disk(1))
 lab, _ = ndi.label(mask, structure=np.ones((3, 3)))
 dots = []
